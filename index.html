@@ -4,94 +4,155 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Virginia locality GIS finder</title>
-<meta name="claude:search" content="An internal map of Virginia's 95 counties and 38 independent cities. Type an address to see which county or city it is actually in, then open that locality's public GIS parcel viewer. Teal map with a search bar and a result panel; also works as a county lookup or GIS link directory.">
+<meta name="claude:search" content="Heritage's internal Virginia GIS Finder. Type an address to see which of Virginia's 95 counties or 38 independent cities it is actually in, then open that locality's public GIS and property records, with elevation, distance to coast and FEMA flood zone.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1c1b);--ink:light-dark(#14211f,#e8f1ef);--mute:light-dark(#55625f,#9fb2ae);--teal:#009688;--deep:light-dark(#00695c,#4db6ac);--band:#00564c;--line:light-dark(#d7e3e0,#26403c);--panel:light-dark(#f3f8f7,#142624);--city:#e8743b}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light;
+/* Heritage Design System tokens (Dec 16, 2026) */
+--heritage-blue:#0c72b9;--navy:#074570;--charcoal:#323234;--heritage-gray:#6d6e71;--sky:#8aacdb;--pale-blue:#b2d2ff;
+--action:#007a6e;--action-hover:#00655b;--surface-100:#ffffff;--surface-200:#f5f5f5;--line:#e6e3e3;
+--warn-ink:#7a4100;--warn-bg:#fdf0dc;
+/* Roles in this tool */
+--bg:var(--surface-100);--panel:var(--surface-200);--ink:var(--charcoal);--mute:var(--heritage-gray);--row:#eeeeee;
+--field-edge:#8a8b8e;--tint:#eef4fb;
+/* Project decision, not a Heritage standard: map categories. County = blue family, independent city = orange.
+   Blue/orange stays distinct for common color-vision deficiencies; both edges pass 3:1 on the gray basemap,
+   and every locality is also named "County" or "City" in text. */
+--county:var(--sky);--county-edge:var(--heritage-blue);--city:#e8743b;--city-edge:#b4501c}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Raleway,Aptos,"Segoe UI",Arial,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
-h1,h2{font-family:Georgia,"Georgia Pro",serif;font-weight:700;line-height:1.05;margin:0}
-a{color:var(--deep)}
-button,input{font:inherit}
-:focus-visible{outline:3px solid var(--city);outline-offset:2px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Raleway,Aptos,"Segoe UI",Arial,sans-serif;display:flex;flex-direction:column;overflow-x:clip;font-variant-numeric:lining-nums}
+a{color:var(--heritage-blue)}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--heritage-blue);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* App bar */
+header{display:grid;grid-template-columns:auto minmax(0,680px);justify-content:start;gap:clamp(24px,4vw,56px);align-items:center;padding:10px clamp(14px,2.4vw,24px);border-bottom:1px solid var(--line);background:var(--bg);position:relative;z-index:1100}
+.app{display:flex;flex-direction:column;line-height:1.2}
+.app h1{font:700 22px/1.15 "Georgia Pro",Georgia,serif;color:var(--heritage-blue);margin:0;letter-spacing:-.005em}
+.app span{font-size:12.5px;color:var(--mute);margin-top:3px}
+.sbox{position:relative}
+.sbox label{display:block;font-size:12.5px;font-weight:600;color:var(--mute);margin:0 0 4px}
+.sbox input{width:100%;height:44px;border-radius:3px;border:1px solid var(--field-edge);background:var(--bg);padding:0 44px 0 14px;font-size:16px}
+.sbox input::placeholder{color:var(--heritage-gray)}
+.sbox input:hover{border-color:var(--charcoal)}
+.sbox input:focus{outline:none;border-color:var(--heritage-blue);box-shadow:0 0 0 2px var(--heritage-blue)}
+.clr{position:absolute;right:2px;bottom:2px;width:40px;height:40px;border:0;background:none;color:var(--mute);font-size:20px;cursor:pointer;border-radius:4px}
+.clr:hover{color:var(--ink)}
+#sug{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--bg);border:1px solid #c9c9cb;border-radius:3px;box-shadow:0 8px 24px rgba(16,32,30,.14);list-style:none;margin:0;padding:4px 0;z-index:1200;max-height:60vh;overflow:auto}
+#sug:empty{display:none}
+#sug li{padding:8px 14px;cursor:pointer;font-size:15px;font-weight:500}
+#sug li small{display:block;color:var(--mute);font-size:12.5px;font-weight:400}
+#sug li[aria-selected=true],#sug li:hover{background:var(--tint)}
+#sug li.st{cursor:default;color:var(--mute);font-size:13.5px;font-weight:400;background:none}
+
+/* Layout */
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
+#map{min-height:420px;background:var(--panel)}
+aside{border-left:1px solid var(--line);background:var(--bg);overflow:auto;display:flex;flex-direction:column}
+#res{padding:20px 22px 8px}
+@media(max-width:860px){header{grid-template-columns:1fr;gap:10px}.legend{margin-bottom:38px!important}main{grid-template-columns:1fr;grid-template-rows:52vh auto}aside{border-left:0;border-top:1px solid var(--line)}}
+
+/* Default state */
+.intro{color:var(--mute);font-size:14.5px;margin:0;max-width:46ch}
+.intro b{color:var(--ink);font-weight:600}
+
+/* Result */
+.addr{font-size:16px;font-weight:600;margin:0 0 14px;line-height:1.35}
+.jur{margin:0 0 4px}
+.jur dt{font-size:12.5px;font-weight:600;color:var(--mute)}
+.jur dd{margin:2px 0 0}
+.jur h2{font:700 30px/1.1 "Georgia Pro",Georgia,serif;margin:0;color:var(--ink);letter-spacing:-.01em}
+.kind{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--mute);margin-top:6px}
+.kind i{width:12px;height:12px;border-radius:2px;background:var(--county);border:1.5px solid var(--county-edge)}
+.kind.City i{background:var(--city);border-color:var(--city-edge)}
+.acts{display:grid;gap:8px;margin:18px 0 4px}
+.go,.go2,.copy{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:8px;font-weight:600;font-size:15px;text-decoration:none;padding:0 16px;cursor:pointer;transition:background-color .15s,border-color .15s}
+.go{background:var(--action);color:#fff;border:1px solid var(--action)}
+.go:hover{background:var(--action-hover);border-color:var(--action-hover)}
+.go2{background:var(--bg);color:var(--action);border:1px solid var(--action)}
+.go2:hover{background:#e8f3f1;color:var(--action-hover);border-color:var(--action-hover)}
+.alt{font-size:13.5px;margin:6px 0 0}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0;line-height:1.45}
+.note b{color:var(--ink);font-weight:600}
+.msg{font-size:14.5px;border-radius:3px;padding:11px 13px;background:var(--warn-bg);color:var(--warn-ink);margin:0 0 12px}
+.msg b{font-weight:700}
+
+/* Property details */
+.details{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+h3{font-size:13.5px;font-weight:700;margin:0 0 6px;color:var(--ink)}
+.dl{margin:0}
+.dl>div{display:grid;grid-template-columns:132px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--row);font-size:14px}
+.dl>div:last-child{border-bottom:0}
+.dl dt{color:var(--mute)}
+.dl dd{margin:0;font-weight:500}
+.dl dd small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.dl .hi dd strong{color:var(--warn-ink)}
+.dl .hi{background:var(--warn-bg);margin:0 -10px;padding:8px 10px;border-radius:3px;border-bottom-color:transparent}
+.dl dd strong{font-weight:700}
+.copy{width:100%;margin-top:14px;background:var(--bg);border:1px solid var(--field-edge);color:var(--ink)}
+.copy:hover{border-color:var(--charcoal);background:var(--surface-200)}
+.copy.done{background:var(--navy);border-color:var(--navy);color:#fff}
+#sumtxt{width:100%;height:190px;margin-top:8px;border:1px solid var(--line);border-radius:6px;padding:8px;font:12.5px/1.45 Consolas,ui-monospace,monospace;background:var(--panel)}
+.retry{border:0;background:none;color:var(--heritage-blue);text-decoration:underline;padding:0;cursor:pointer;font-weight:600}
+
+/* Recent searches */
+.rec{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+.rec ul{list-style:none;margin:0;padding:0}
+.rec li+li{border-top:1px solid var(--row)}
+.rec button{display:block;width:100%;line-height:1.35;text-align:left;background:none;border:0;padding:9px 8px;margin:0 -8px;width:calc(100% + 16px);border-radius:4px;cursor:pointer;font-size:14px;font-weight:500}
+.rec button span{display:block}
+.rec button small{display:block;font-size:13px;color:var(--mute);font-weight:400;margin-top:1px}
+.rec button:hover{background:var(--tint)}
+.rec button:hover span{color:var(--heritage-blue)}
+
+footer .logo{display:block;width:120px;height:auto;margin:0 0 10px}
+footer{font-size:12.5px;color:var(--mute);border-top:1px solid var(--line);padding:12px 22px 14px;margin-top:auto;line-height:1.45}
+
+.pending{color:var(--mute);animation:pulse 1.4s ease-in-out infinite}
+.pending::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--heritage-blue);margin-right:7px;vertical-align:1px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* Map chrome */
+.leaflet-container{font:14px Raleway,Arial,sans-serif}
+.leaflet-control-attribution{font-size:11px}
+.leaflet-tooltip{font:600 13px Raleway,Arial,sans-serif;border-radius:4px;border-color:var(--line);box-shadow:0 2px 6px rgba(16,32,30,.15)}
+.leaflet-bar,.leaflet-control-layers{border:1px solid #b5b6b8!important;border-radius:8px!important;box-shadow:0 1px 4px rgba(16,32,30,.12)!important}
+.leaflet-bar a{color:var(--ink)!important}
+.leaflet-bar a:first-child{border-top-left-radius:7px;border-top-right-radius:7px}
+.leaflet-bar a:last-child{border-bottom-left-radius:7px;border-bottom-right-radius:7px}
+.leaflet-control-layers-expanded{padding:8px 12px 8px 8px;font-size:13.5px}
+.legend{border-radius:3px!important;background:rgba(255,255,255,.95);padding:7px 11px;font-size:13px;display:flex;gap:14px;color:var(--ink)}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:2px;background:var(--county);border:1.5px solid var(--county-edge);}
+.legend .c i{background:var(--city);border-color:var(--city-edge)}
 </style>
 </head>
 <body>
-<style>
-header{background:var(--band);color:#fff;padding:14px clamp(16px,3vw,28px);display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center}
-header h1{font-size:clamp(22px,3vw,30px);color:#fff}
-header p{margin:2px 0 0;font-size:14px;color:#cfe9e5}
-.sbox{position:relative;flex:1 1 380px;max-width:640px}
-.sbox input{width:100%;height:48px;border-radius:24px;border:0;padding:0 48px 0 20px;font-size:16px;background:#fff;color:#14211f}
-.sbox button.clr{position:absolute;right:4px;top:2px;width:44px;height:44px;border:0;background:none;color:#55625f;font-size:22px;cursor:pointer;border-radius:22px}
-#sug{position:absolute;left:0;right:0;top:54px;background:#fff;color:#14211f;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25);list-style:none;margin:0;padding:6px;z-index:1000;max-height:60vh;overflow:auto}
-#sug:empty{display:none}
-#sug li{padding:10px 14px;border-radius:10px;cursor:pointer;font-size:15px}
-#sug li small{display:block;color:#55625f;font-size:13px}
-#sug li[aria-selected=true],#sug li:hover{background:#e0f2f1}
-#sug li.st{cursor:default;color:#55625f;font-size:14px;background:none}
-</style>
 <header>
-  <div>
-    <h1>Which county or city is it in?</h1>
-    <p>Search an address to find its Virginia locality and open that GIS.</p>
+  <div class="app">
+    <h1>Virginia GIS Finder</h1>
+    <span>Heritage Insurance Partners</span>
   </div>
   <form class="sbox" id="f" role="search" autocomplete="off">
-    <input id="q" type="text" enterkeyhint="search" placeholder="Address, or a county or city name" aria-label="Search an address or locality" aria-autocomplete="list" aria-controls="sug">
+    <label for="q">Property address or Virginia county or city</label>
+    <input id="q" type="text" enterkeyhint="search" placeholder="e.g. 13104 Midlothian Tpke, Midlothian, VA 23113" aria-autocomplete="list" aria-controls="sug">
     <button type="button" class="clr" id="clr" aria-label="Clear search">×</button>
     <ul id="sug" role="listbox"></ul>
   </form>
 </header>
-
-<style>
-main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:0}
-#map{min-height:420px;background:var(--panel)}
-aside{border-left:1px solid var(--line);background:var(--panel);padding:20px;overflow:auto;display:flex;flex-direction:column;gap:16px}
-@media(max-width:820px){main{grid-template-columns:1fr;grid-template-rows:55vh auto}aside{border-left:0;border-top:1px solid var(--line)}}
-.kind{display:inline-block;font-size:13px;font-weight:700;padding:3px 12px;border-radius:999px;color:#fff;background:var(--teal)}
-.kind.City{background:var(--city)}
-#res h2{font-size:clamp(30px,4vw,42px);margin:10px 0 6px}
-.addr{color:var(--mute);font-size:15px;margin:0}
-.go{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;border-radius:25px;background:var(--teal);color:#fff;text-decoration:none;font-weight:700;padding:0 22px;margin-top:14px}
-.go:hover{background:#00796b}
-.go2{display:flex;align-items:center;justify-content:center;min-height:46px;border-radius:23px;border:2px solid var(--teal);color:var(--deep);text-decoration:none;font-weight:700;padding:0 22px;margin-top:10px}.go2:hover{background:light-dark(#e0f2f1,#173a36)}
-.note{font-size:14px;color:var(--mute);margin:10px 0 0}
-.note b{color:var(--ink)}
-.alt{font-size:14px;margin:6px 0 0}
-.msg{font-size:15px;border-radius:12px;padding:12px 14px;background:light-dark(#fff4ec,#3a2518);border:1px solid #f3c3a3}
-.how{font-size:15px;color:var(--mute)}
-.how ol{padding-left:20px;margin:8px 0}
-.key{display:flex;gap:18px;flex-wrap:wrap;font-size:14px}
-.key span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:6px;vertical-align:-2px;background:var(--c)}
-footer{font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:12px;margin-top:auto}
-.fz{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}.fz h3,.rec h3{font-size:14px;margin:0 0 8px;color:var(--mute)}.zone{display:flex;flex-direction:column;border-radius:14px;padding:12px 14px;background:light-dark(#e0f2f1,#173a36)}.zone strong{font:700 26px Georgia,serif}.zone span{font-size:14px}.zone.hi{background:light-dark(#fff1e8,#3a2518);border:1px solid #f3c3a3}.fz ul,.facts{margin:8px 0 0;padding-left:18px;font-size:14px}.fz ul{margin:8px 0 0;padding-left:18px;font-size:14px}.retry{border:1px solid var(--teal);color:var(--deep);background:none;border-radius:16px;padding:4px 12px;min-height:32px;cursor:pointer}
-.rec{margin-top:22px;border-top:1px solid var(--line);padding-top:14px}.rec h3{font-size:14px;margin:0 0 6px;color:var(--mute)}.rec button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:8px 10px;min-height:44px;color:var(--ink);cursor:pointer;font-size:14px}.rec button:hover{background:light-dark(#e0f2f1,#1d3532)}.rec small{display:block;color:var(--mute);font-size:13px}
-.pending{animation:pulse 1.2s ease-in-out infinite}.pending::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--teal);margin-right:7px;vertical-align:1px}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-.leaflet-tooltip{font:600 13px Raleway,Arial,sans-serif}
-</style>
 <main>
   <div id="map" aria-label="Map of Virginia counties and independent cities"></div>
   <aside>
     <div id="res" aria-live="polite">
-      <div class="how">
-        <h2 style="font-size:26px;color:var(--ink)">Find the right GIS</h2>
-        <ol>
-          <li>Type a street address in the bar above and pick a match.</li>
-          <li>The map jumps to the locality the address is actually in.</li>
-          <li>Open that county's or city's GIS or property records from here.</li>
-        </ol>
-        You can also type a county or city name, or click any shape on the map.
-      </div>
+      <p class="intro">Search a street address to see whether it is in a <b>county</b> or an <b>independent city</b>. The mailing city doesn’t always match. You’ll get links to that locality’s GIS and property records, plus elevation and FEMA flood zone. You can also click any locality on the map.</p>
     </div>
-    <div class="key"><span style="--c:#4db6ac">County</span><span style="--c:#e8743b">Independent city</span></div>
     <footer>
-      Address search and boundaries: Virginia Geographic Information Network (VGIN). Boundaries are for reference, not legal or survey use.
-      GIS links gathered and checked December 16, 2026. Internal Heritage reference.
+      <img class="logo" src="data:image/png;base64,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" alt="Heritage Insurance Partners" width="120" height="56">
+      Boundaries and address search: Virginia Geographic Information Network (VGIN). For reference, not legal or survey use. GIS links checked December 16, 2026. Internal Heritage tool.
     </footer>
   </aside>
 </main>
@@ -112,7 +173,10 @@ const q=$('q'),sug=$('sug'),res=$('res');
 
 const map=L.map('map',{zoomSnap:.25}).setView([37.9,-79.4],7);
 const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
-const streets=L.tileLayer(ESRI+'World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, USDA, NPS'}).addTo(map);
+const gray=L.layerGroup([
+  L.tileLayer(ESRI+'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:16,attribution:'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, USDA, NPS'}),
+  L.tileLayer(ESRI+'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:16,pane:'shadowPane'})]).addTo(map);
+const streets=L.tileLayer(ESRI+'World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, USDA, NPS'});
 const aerial=L.tileLayer(ESRI+'World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery &copy; Esri, Maxar, Earthstar Geographics'});
 const NFHL='https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer';
 const FloodLayer=L.Layer.extend({
@@ -125,9 +189,13 @@ const FloodLayer=L.Layer.extend({
     img.on('load',()=>{if(this._img&&this._img!==img)m.removeLayer(this._img);this._img=img});img.addTo(m)}
 });
 const flood=new FloodLayer();
-map.on('overlayadd overlayremove',e=>{if(e.layer!==flood)return;fade=e.type==='overlayadd';layer.setStyle(base);if(sel)sel.setStyle({weight:3,color:'#00564c',fillOpacity:fade?.06:.45})});
-L.control.layers({'Streets':streets,'Aerial':aerial},{'FEMA flood zones (zoom in close)':flood},{position:'topright'}).addTo(map);
-const base=f=>({color:f.properties.t==='City'?'#b4501c':'#00695c',weight:1,fillColor:f.properties.t==='City'?'#e8743b':'#4db6ac',fillOpacity:fade?.04:.28});
+map.on('overlayadd overlayremove',e=>{if(e.layer!==flood)return;fade=e.type==='overlayadd';layer.setStyle(base);if(sel)sel.setStyle(selStyle(sel.feature))});
+L.control.layers({'Light gray':gray,'Streets':streets,'Aerial':aerial},{'FEMA flood zones (zoom in close)':flood},{position:'topright'}).addTo(map);
+const isCity=f=>f.properties.t==='City';
+const base=f=>({color:isCity(f)?'#b4501c':'#0c72b9',weight:.8,opacity:.8,fillColor:isCity(f)?'#e8743b':'#8aacdb',fillOpacity:fade?.03:isCity(f)?.24:.2});
+const selStyle=f=>({color:'#074570',weight:3.5,opacity:1,fillColor:isCity(f)?'#e8743b':'#8aacdb',fillOpacity:fade?.05:isCity(f)?.32:.32});
+const Legend=L.Control.extend({onAdd(){const d=L.DomUtil.create('div','legend leaflet-bar');d.innerHTML='<span><i></i>County</span><span class="c"><i></i>Independent city</span>';return d}});
+new Legend({position:'bottomleft'}).addTo(map);
 let fade=false;
 let sel=null,pin=null;
 const byName={};
@@ -135,31 +203,49 @@ const layer=L.geoJSON(DATA,{style:base,onEachFeature:(f,l)=>{
   byName[f.properties.n]=l;
   l.bindTooltip(esc(f.properties.n),{sticky:true});
   l.on('click',()=>{clearPin();show(f.properties.n)});
+  l.on('mouseover',()=>{if(l!==sel)l.setStyle({weight:2,opacity:1})});
+  l.on('mouseout',()=>{if(l!==sel)l.setStyle(base(f))});
 }}).addTo(map);
 map.fitBounds(layer.getBounds(),{padding:[10,10]});
 const names=Object.keys(byName).sort();
+const kindOf=n=>byName[n].feature.properties.t==='City'?'Independent city':'County';
 
 function clearPin(){if(pin){map.removeLayer(pin);pin=null}}
 let recent=[];try{recent=JSON.parse(localStorage.getItem('vaGisRecent')||'[]')}catch(e){}
 function remember(n,a){recent=[{n,a}].concat(recent.filter(r=>!(r.n===n&&r.a===a))).slice(0,6);try{localStorage.setItem('vaGisRecent',JSON.stringify(recent))}catch(e){}}
-function recentHTML(){return recent.length?'<div class="rec"><h3>Recent searches</h3>'+recent.map((r,i)=>'<button type="button" data-r="'+i+'">'+esc(r.a||r.n)+'<small>'+esc(r.n)+'</small></button>').join('')+'</div>':''}
+// Display addresses in title case; the stored and searched text stays exactly as the geocoder returned it.
+function tc(s){return String(s).toLowerCase().replace(/\b([a-z])([a-z']*)/g,(m,a,b)=>a.toUpperCase()+b)
+  .replace(/\b(Va|Nc|Sc|Ne|Nw|Se|Sw|Po)\b/g,m=>m.toUpperCase()).replace(/\bMc([a-z])/g,(m,a)=>'Mc'+a.toUpperCase())
+  .replace(/(\d)(St|Nd|Rd|Th)\b/g,(m,a,b)=>a+b.toLowerCase()).replace(/, (\d{5})(-\d{4})?$/,' $1$2')}
+function recentHTML(){return recent.length?'<section class="rec"><h3>Recent searches</h3><ul>'+recent.map((r,i)=>'<li><button type="button" data-r="'+i+'"><span>'+esc(r.a?tc(r.a):r.n)+'</span><small>'+esc(r.n)+'</small></button></li>').join('')+'</ul></section>':''}
 function show(name,addr,approx){
   const l=byName[name];if(!l)return;
   if(sel)sel.setStyle(base(sel.feature));
-  sel=l;l.setStyle({weight:3,color:'#00564c',fillOpacity:fade?.06:.45});l.bringToFront();
+  sel=l;l.setStyle(selStyle(l.feature));l.bringToFront();
   if(!pin)map.fitBounds(l.getBounds(),{padding:[30,30],maxZoom:13});
   const p=l.feature.properties;
   if(addr)remember(name,addr);
+  S={addr:addr||'',name:p.n,type:p.t,gis:p.u,rec:p.r||'',recIn:!!p.ri,elev:null,coast:null,flood:null};
   const web='https://www.google.com/search?q='+encodeURIComponent(p.n+' Virginia GIS parcel viewer');
+  const short=esc(p.n.replace(/ (County|City)$/,''));
+  const msc='https://msc.fema.gov/portal/search?AddressQuery='+encodeURIComponent(addr||'');
   res.innerHTML=
-    '<span class="kind '+p.t+'">'+(p.t==='City'?'Independent city':'County')+'</span>'+
-    '<h2>'+esc(p.n)+'</h2>'+
-    (addr?'<p class="addr">'+esc(addr)+'</p>':'')+
+    (addr?'<p class="addr">'+esc(tc(addr))+'</p>':'')+
     (approx?'<p class="msg">The state boundary service didn’t answer, so this was matched on the simplified map outline. Double-check addresses close to a line.</p>':'')+
-    '<a class="go" href="'+esc(p.u)+'" target="_blank" rel="noopener">'+(p.x?'Open website':'Open '+esc(p.n.replace(/ (County|City)$/,''))+' GIS')+' ↗</a>'+
+    '<dl class="jur"><dt>'+(addr?'Property is in':'Locality')+'</dt><dd><h2>'+esc(p.n)+'</h2><span class="kind '+p.t+'"><i></i>'+(p.t==='City'?'Independent city':'County')+'</span></dd></dl>'+
+    '<div class="acts"><a class="go" href="'+esc(p.u)+'" target="_blank" rel="noopener">'+(p.x?'Open '+short+' website':'Open '+short+' GIS')+' ↗</a>'+
+    (p.r?'<a class="go2" href="'+esc(p.r)+'" target="_blank" rel="noopener">Property records ↗</a>':'')+'</div>'+
     (p.x?'<p class="note"><b>'+esc(p.x)+'.</b></p>':'')+
-    (p.r?'<a class="go2" href="'+esc(p.r)+'" target="_blank" rel="noopener">Property records \u2197</a>':p.ri?'<p class="note">Property cards and assessment details are inside the GIS viewer.</p>':'')+
-    '<p class="alt"><a href="'+web+'" target="_blank" rel="noopener">Search the web for this GIS instead</a></p>'+(addr?'<section id="loc" class="fz"><h3>Location details</h3><ul class="facts"><li>Ground elevation: <span id="elev" class="pending">checking\u2026</span></li></ul></section>':'')+(addr?'<section id="fz" class="fz"><h3>FEMA flood zone</h3><p class="note pending">Checking FEMA\u2019s flood map\u2026</p></section>':'')+recentHTML();
+    (!p.r&&p.ri?'<p class="note">Property cards and assessment details are inside the GIS viewer.</p>':'')+
+    '<p class="alt"><a href="'+web+'" target="_blank" rel="noopener">Search the web for this GIS instead</a></p>'+
+    (addr?'<section class="details"><h3>Property details</h3><dl class="dl" id="dl">'+
+      '<div><dt>Ground elevation</dt><dd id="elev" class="pending">Checking USGS…</dd></div>'+
+      '<div><dt>Distance to coast</dt><dd id="coast">–</dd></div>'+
+      '<div id="fzrow"><dt>FEMA flood zone</dt><dd id="fz" class="pending">Checking FEMA’s flood map…</dd></div>'+
+      '</dl><p class="note">Coast distance is straight-line and approximate (within about half a mile); carriers measure it in different ways. Flood data is from FEMA’s National Flood Hazard Layer for reference only, not an official flood zone determination.</p>'+
+      '<p class="alt"><a href="'+msc+'" target="_blank" rel="noopener">Open FEMA’s official flood map for this address ↗</a></p>'+
+      '<button type="button" class="copy" id="copy">Copy property summary</button></section>':'')+
+    recentHTML();
 }
 
 function pip(pt,ring){let x=pt[0],y=pt[1],ins=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins}return ins}
@@ -180,16 +266,52 @@ function coastMiles(pt,segs){const k=Math.cos(pt[1]*Math.PI/180)*69.17,m=69.05;l
   return best}
 function fmtMi(d){return d<0.1?'under 0.1 mi':d<10?d.toFixed(1)+' mi':Math.round(d)+' mi'}
 async function locDetails(pt){
-  const ul=document.querySelector('#loc .facts');if(!ul)return;
+  const c=document.getElementById('coast');if(!c)return;
   // Show only the closest shoreline: the ocean unless the bay or a tidal river is nearer.
   const da=coastMiles(pt,COAST.a),dt=coastMiles(pt,COAST.t),ocean=dt>=da-0.05;
-  ul.insertAdjacentHTML('beforeend','<li>Distance to coast: '+fmtMi(ocean?da:dt)+(ocean?' (Atlantic Ocean)':' (Chesapeake Bay or tidal river)')+'</li>');
-  ul.insertAdjacentHTML('afterend','<p class="note">Straight-line distance, approximate (within about half a mile). Carriers measure distance to coast in different ways.</p>');
-  const el=document.getElementById('elev');
+  if(S)S.coast=fmtMi(ocean?da:dt)+(ocean?' (Atlantic Ocean)':' (Chesapeake Bay or tidal river)');
+  c.innerHTML=fmtMi(ocean?da:dt)+'<small>'+(ocean?'Atlantic Ocean':'Chesapeake Bay or tidal river')+'</small>';
+  elevation(pt);
+}
+async function elevation(pt){
+  const el=document.getElementById('elev');if(!el)return;
+  el.className='pending';el.textContent='Checking USGS…';if(S)S.elev=null;
   try{const j=await withTimeout(getJSON('https://epqs.nationalmap.gov/v1/json?x='+pt[0]+'&y='+pt[1]+'&wkid=4326&units=Feet&includeDate=false'),35000);
     const v=parseFloat(j.value);if(!document.body.contains(el))return;
-    el.classList.remove('pending');el.textContent=isFinite(v)&&v>-1000?'about '+Math.round(v).toLocaleString('en-US')+' ft above sea level (USGS)':'not available here';
-  }catch(e){if(document.body.contains(el)){el.classList.remove('pending')};if(document.body.contains(el))el.textContent='USGS didn’t respond. Search again to retry'}
+    el.className='';
+    if(isFinite(v)&&v>-1000){el.innerHTML='About '+Math.round(v).toLocaleString('en-US')+' ft<small>Above sea level, USGS</small>';if(S)S.elev='about '+Math.round(v).toLocaleString('en-US')+' ft above sea level (USGS)'}
+    else{el.textContent='Not available here';if(S)S.elev='not available'}
+  }catch(e){if(!document.body.contains(el))return;
+    el.className='';el.innerHTML='USGS didn’t respond. <button type="button" class="retry">Try again</button>';if(S)S.elev='not available (USGS didn’t respond)';
+    el.querySelector('.retry').onclick=()=>elevation(pt)}
+}
+let S=null;
+function summaryText(){
+  const L=[],d=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+  L.push('Property research summary ('+d+')');
+  L.push('Address: '+S.addr);
+  L.push('Locality: '+S.name+(S.type==='City'?' (independent city)':' (county)'));
+  L.push('GIS: '+S.gis);
+  if(S.rec)L.push('Property records: '+S.rec);else if(S.recIn)L.push('Property records: inside the GIS viewer');
+  L.push('Ground elevation: '+(S.elev||'still loading when copied'));
+  if(S.coast)L.push('Distance to coast: '+S.coast+', straight-line, approximate');
+  const f=S.flood;
+  if(!f)L.push('FEMA flood zone: still loading when copied');
+  else if(f.none)L.push('FEMA flood zone: none mapped at this location');
+  else{L.push('FEMA flood zone: Zone '+f.zone+', '+(f.sfha?'inside':'outside')+' the Special Flood Hazard Area'+(f.sub?' ('+f.sub+')':'')+(f.multi?'; near more than one zone':''));
+    if(f.bfe)L.push('Base flood elevation: '+f.bfe);
+    if(f.panel)L.push('FIRM panel: '+f.panel)}
+  L.push('Sources: VGIN boundaries and address search, USGS elevation, FEMA National Flood Hazard Layer. Reference only; not an official flood zone determination.');
+  return L.join('\n');
+}
+async function copySummary(btn){
+  const txt=summaryText();let ok=false;
+  try{await navigator.clipboard.writeText(txt);ok=true}catch(e){
+    const ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();
+    try{ok=document.execCommand('copy')}catch(e2){}ta.remove()}
+  btn.textContent=ok?'Copied \u2713':'Copy failed: select the text below';btn.classList.toggle('done',ok);
+  if(!ok){let pre=document.getElementById('sumtxt');if(!pre){pre=document.createElement('textarea');pre.id='sumtxt';pre.readOnly=true;btn.after(pre)}pre.value=txt;pre.select()}
+  setTimeout(()=>{if(document.body.contains(btn)){btn.textContent='Copy property summary';btn.classList.remove('done')}},2500);
 }
 function withTimeout(p,ms){return Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))])}
 async function nfhl(layer,pt,fields){
@@ -199,36 +321,41 @@ async function nfhl(layer,pt,fields){
 }
 async function floodLookup(pt,addr){
   const box=()=>document.getElementById('fz');if(!box())return;
-  const msc='https://msc.fema.gov/portal/search?AddressQuery='+encodeURIComponent(addr);
-  const foot='<p class="alt"><a href="'+msc+'" target="_blank" rel="noopener">Open FEMA’s official flood map for this address ↗</a></p><p class="note">From FEMA’s National Flood Hazard Layer, for reference only. Not an official flood zone determination.</p>';
+  const row=document.getElementById('fzrow');
+  row.classList.remove('hi');document.querySelectorAll('#dl .fx').forEach(e=>e.remove());
+  const fmtD=d=>new Date(d).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
   try{
     const [z,pn]=await Promise.all([nfhl(28,pt,'FLD_ZONE,ZONE_SUBTY,SFHA_TF,STATIC_BFE,V_DATUM,DFIRM_ID'),nfhl(3,pt,'FIRM_PAN,EFF_DATE,DFIRM_ID,PANEL_TYP').catch(()=>[])]);
-    const b=box();if(!b)return;
-    if(!z.length){b.innerHTML='<h3>FEMA flood zone</h3><p class="note">FEMA has no flood zone mapped at this spot. The area may not be covered by a digital flood map.</p>'+foot;return}
+    const b=box();if(!b)return;b.className='';
+    if(!z.length){if(S)S.flood={none:true};b.innerHTML='None mapped here<small>The area may not be covered by a digital flood map.</small>';return}
     const a=z[0].attributes,sf=a.SFHA_TF==='T';
     const sub=a.ZONE_SUBTY&&a.ZONE_SUBTY.trim()?a.ZONE_SUBTY.toLowerCase().replace(/^./,c=>c.toUpperCase()):'';
-    const bfe=a.STATIC_BFE!=null&&a.STATIC_BFE>-9000?'<li>Base flood elevation: '+esc(a.STATIC_BFE)+' ft'+(a.V_DATUM?' ('+esc(a.V_DATUM)+')':'')+'</li>':'';
+    const bfe=a.STATIC_BFE!=null&&a.STATIC_BFE>-9000?a.STATIC_BFE+' ft'+(a.V_DATUM?' ('+a.V_DATUM+')':''):'';
     // Panels from neighboring counties overlap; use the panel from the same flood study as the zone.
     const same=pn.map(f=>f.attributes).filter(x=>x.DFIRM_ID===a.DFIRM_ID);
     const p=same.find(x=>/Printed/.test(x.PANEL_TYP||'')&&!/Not Printed/.test(x.PANEL_TYP))||same[0];
-    const pan=p?'<li>FIRM panel '+esc(p.FIRM_PAN)+(p.EFF_DATE?', effective '+new Date(p.EFF_DATE).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'}):'')+'</li>':'';
-    b.innerHTML='<h3>FEMA flood zone</h3><div class="zone '+(sf?'hi':'')+'"><strong>Zone '+esc(a.FLD_ZONE)+'</strong><span>'+(sf?'Inside FEMA’s Special Flood Hazard Area':'Outside FEMA’s Special Flood Hazard Area')+'</span></div>'+
-      '<ul>'+(sub?'<li>'+esc(sub)+'</li>':'')+bfe+pan+'</ul>'+(z.length>1?'<p class="note">The pin is near more than one flood zone. Check the official map.</p>':'')+foot;
+    if(S)S.flood={zone:a.FLD_ZONE,sfha:sf,sub:sub,bfe:bfe,panel:p?p.FIRM_PAN+(p.EFF_DATE?', effective '+fmtD(p.EFF_DATE):''):'',multi:z.length>1};
+    row.classList.toggle('hi',sf);
+    b.innerHTML='<strong>Zone '+esc(a.FLD_ZONE)+'</strong>'+(sf?', inside':', outside')+' the Special Flood Hazard Area'+(sub?'<small>'+esc(sub)+'</small>':'')+(z.length>1?'<small>The pin is near more than one zone. Check the official map.</small>':'');
+    let extra='';
+    if(bfe)extra+='<div class="fx"><dt>Base flood elevation</dt><dd>'+esc(bfe)+'</dd></div>';
+    if(p)extra+='<div class="fx"><dt>FIRM panel</dt><dd>'+esc(p.FIRM_PAN)+(p.EFF_DATE?'<small>Effective '+fmtD(p.EFF_DATE)+'</small>':'')+'</dd></div>';
+    row.insertAdjacentHTML('afterend',extra);
   }catch(e){
-    const b=box();if(!b)return;
-    b.innerHTML='<h3>FEMA flood zone</h3><p class="note">FEMA’s map service didn’t respond. It is often slow. <button type="button" class="retry">Try again</button></p>'+foot;
-    b.querySelector('.retry').onclick=()=>{b.innerHTML='<h3>FEMA flood zone</h3><p class="note pending">Checking FEMA’s flood map…</p>';floodLookup(pt,addr)};
+    const b=box();if(!b)return;b.className='';
+    b.innerHTML='FEMA’s map service didn’t respond. <button type="button" class="retry">Try again</button>';
+    b.querySelector('.retry').onclick=()=>{b.className='pending';b.textContent='Checking FEMA’s flood map…';floodLookup(pt,addr)};
   }
 }
 async function place(pt,label){
   clearPin();
-  pin=L.circleMarker([pt[1],pt[0]],{pane:'markerPane',radius:10,color:'#fff',weight:3,fillColor:'#e8743b',fillOpacity:1}).addTo(map);
+  pin=L.circleMarker([pt[1],pt[0]],{pane:'markerPane',radius:10,color:'#fff',weight:3,fillColor:'#323234',fillOpacity:1}).addTo(map);
   map.setView([pt[1],pt[0]],15);
   let n=null,approx=false;
   try{n=await serverFind(pt)}catch(e){}
   if(!n){n=localFind(pt);approx=!!n}
   if(n){show(n,label,approx);locDetails(pt);floodLookup(pt,label)}
-  else res.innerHTML='<p class="msg">That address doesn’t fall inside a Virginia county or city boundary. Check the address, or pick the locality on the map.</p>';
+  else res.innerHTML='<p class="msg">That address doesn’t fall inside a Virginia county or city boundary. Check the address, or pick the locality on the map.</p>'+recentHTML();
 }
 const WORLD='https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer';
 let blocked=false;
@@ -246,17 +373,17 @@ async function candidates(params){
   return null;
 }
 async function geocode(params,label){
-  res.innerHTML='<p class="how pending">Looking up the address…</p>';
+  res.innerHTML='<p class="intro pending">Looking up the address…</p>';
   try{
     const c=await candidates(params);
-    if(!c){res.innerHTML='<p class="msg">'+(zipOnly?'That street address wasn\u2019t found; only the ZIP code or town matched, which isn\u2019t precise enough to tell city from county. ':'')+'No confident match for that address. Check the spelling, add the ZIP code, or pick from the suggestions as you type.</p>';return}
+    if(!c){res.innerHTML='<p class="msg">'+(zipOnly?'That street address wasn\u2019t found; only the ZIP code or town matched, which isn\u2019t precise enough to tell city from county. ':'')+'No confident match for that address. Check the spelling, add the ZIP code, or pick from the suggestions as you type.</p>'+recentHTML();return}
     blocked=false;place([c.location.x,c.location.y],c.address);
   }catch(e){blocked=true;res.innerHTML=BLOCK}
 }
 
 let items=[],act=-1,timer,seq=0;
 function render(status){
-  sug.innerHTML=items.map((it,i)=>'<li role="option" id="o'+i+'" aria-selected="'+(i===act)+'" data-i="'+i+'">'+esc(it.text)+'<small>'+esc(it.sub)+'</small></li>').join('')+(status?'<li class="st" aria-disabled="true">'+status+'</li>':'');
+  sug.innerHTML=items.map((it,i)=>'<li role="option" id="o'+i+'" aria-selected="'+(i===act)+'" data-i="'+i+'">'+esc(it.loc?it.text:tc(it.text))+(it.sub?'<small>'+esc(it.sub)+'</small>':'')+'</li>').join('')+(status?'<li class="st" aria-disabled="true">'+status+'</li>':'');
   q.setAttribute('aria-activedescendant',act>=0?'o'+act:'');
 }
 function pick(it){
@@ -266,7 +393,7 @@ function pick(it){
 }
 async function suggest(v){
   let net=0,out=[];
-  try{const j=await getJSON(GEO+'/suggest?text='+encodeURIComponent(v)+'&maxSuggestions=6&location=-77.55,37.55&f=json');out=(j.suggestions||[]).filter(s=>/\d/.test(s.text)).map(s=>({text:s.text,sub:'Address',key:s.magicKey}))}catch(e){net++}
+  try{const j=await getJSON(GEO+'/suggest?text='+encodeURIComponent(v)+'&maxSuggestions=6&location=-77.55,37.55&f=json');out=(j.suggestions||[]).filter(s=>/\d/.test(s.text)).map(s=>({text:s.text,sub:'',key:s.magicKey}))}catch(e){net++}
   if(!out.length){try{const j=await getJSON(WORLD+'/suggest?text='+encodeURIComponent(v)+'&countryCode=USA&category=Address&location=-77.55,37.55&maxSuggestions=6&f=json');out=(j.suggestions||[]).filter(s=>/, (VA|Virginia)\b|Virginia/.test(s.text)||/\bVA\b/.test(s.text)).map(s=>({text:s.text,sub:'Address (national backup)'}))}catch(e){net++}}
   return{out,blocked:net===2};
 }
@@ -274,7 +401,7 @@ q.addEventListener('input',()=>{
   clearTimeout(timer);const v=q.value.trim();
   if(v.length<2){items=[];render();return}
   const lv=v.toLowerCase();
-  const locs=names.filter(n=>n.toLowerCase().includes(lv)).slice(0,4).map(n=>({text:n,sub:'Jump to this locality',loc:n}));
+  const locs=names.filter(n=>n.toLowerCase().includes(lv)).slice(0,4).map(n=>({text:n,sub:kindOf(n),loc:n}));
   items=locs;act=-1;
   if(v.length<4||!/\d/.test(v)){render();return}
   render('Searching addresses…');
@@ -294,9 +421,15 @@ $('f').addEventListener('submit',e=>{
   e.preventDefault();clearTimeout(timer);seq++;const v=q.value.trim();if(!v)return;
   if(act>=0&&items[act])return pick(items[act]);
   const exact=names.find(n=>n.toLowerCase()===v.toLowerCase());
+  // Accept a locality name without "County" or "City". Where both exist (Fairfax, Franklin, Richmond, Roanoke), ask which.
+  const stem=v.toLowerCase().replace(/[.,]/g,'').replace(/\s+/g,' ').trim();
+  const both=exact?[]:names.filter(n=>n.toLowerCase().replace(/ (county|city)$/,'')===stem);
+  if(both.length===2){items=both.map(n=>({text:n,sub:kindOf(n),loc:n}));act=-1;render('Virginia has both a '+esc(both[0])+' and a '+esc(both[1])+'. Pick one.');return}
   sug.innerHTML='';items=[];
-  if(exact){clearPin();show(exact)}else geocode('SingleLine='+encodeURIComponent(v),v);
+  const one=exact||both[0];
+  if(one){clearPin();show(one)}else geocode('SingleLine='+encodeURIComponent(v),v);
 });
+res.addEventListener('click',e=>{const c=e.target.closest('#copy');if(c&&S)copySummary(c)});
 res.addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b)return;const r=recent[+b.dataset.r];if(!r)return;q.value=r.a||r.n;if(r.a)geocode('SingleLine='+encodeURIComponent(r.a),r.a);else{clearPin();show(r.n)}});
 // Check on load that the address service is reachable, so a blocked preview is obvious.
 (async()=>{try{await getJSON(GEO+'?f=json')}catch(e){try{await getJSON(WORLD+'?f=json')}catch(e2){blocked=true;res.insertAdjacentHTML('afterbegin',BLOCK)}}
